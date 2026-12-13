@@ -1,0 +1,2 @@
+{"template": "pdf", "generated": 100, "exact_fields": {"invoice": 100, "currency": 100, "date": 100, "items": 100, "total_cents": 100}, "review": 0}
+{"template": "png", "generated": 100, "exact_fields": {"invoice": 100, "currency": 100, "date": 100, "items": 100, "total_cents": 100}, "review": 100}
