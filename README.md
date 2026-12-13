@@ -38,3 +38,9 @@ Benchmarks use 100 warm-up calls and 1,000 timed calls against the sample. They 
 ## Browser demo
 
 [Run the sample engine](https://pbalachandra123.github.io/demos.html?project=DocuExtract-AI). The browser runs the Python engine via WebAssembly. Run locally or use the container for the HTTP API and persistent run history. Successful main-branch CI runs export the smoke-tested image as a GitHub Actions artifact for seven days.
+
+## Local document reader
+
+Install Tesseract with English data and `python -m pip install -r requirements-files.txt`. Run `python read_invoice.py sample.pdf` on a trusted single-page file. A page without a text layer goes through OCR. Check all OCR results and malformed documents manually. Output contains invoice text, so keep it private. The server still takes JSON text only.
+
+Run `OMP_THREAD_LIMIT=1 python eval_files.py` for the [generated document checks](evidence/documents.jsonl). The reference uses the same parser on pristine text. These checks measure preservation through rendering and extraction for one template. They do not establish general invoice accuracy.

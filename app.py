@@ -54,11 +54,16 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(size))
             result = evaluate(payload)
             encoded = json.dumps(result, allow_nan=False)
+        except RecursionError:
+            return self.reply(400, {"error": "Input nesting exceeds limit"})
         except (ValueError, KeyError, TypeError, OverflowError, TimeoutError) as error:
             return self.reply(400, {"error": str(error)})
-        with closing(database()) as connection, connection:
-            cursor = connection.execute("INSERT INTO runs(result) VALUES (?)", (encoded,))
-            connection.execute("DELETE FROM runs WHERE id <= ?", (cursor.lastrowid - 100,))
+        try:
+            with closing(database()) as connection, connection:
+                cursor = connection.execute("INSERT INTO runs(result) VALUES (?)", (encoded,))
+                connection.execute("DELETE FROM runs WHERE id <= ?", (cursor.lastrowid - 100,))
+        except sqlite3.Error:
+            return self.reply(503, {"error": "Run history unavailable"})
         self.reply(200, result)
 
 if __name__ == "__main__":

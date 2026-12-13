@@ -1,0 +1,27 @@
+test_nesting_limit (test_app.APITests.test_nesting_limit) ... 127.0.0.1 - - [13/Dec/2026 03:01:20] "POST /api/run HTTP/1.1" 400 -
+ok
+test_rejected_requests (test_app.APITests.test_rejected_requests) ... 127.0.0.1 - - [13/Dec/2026 03:01:21] "POST /api/run HTTP/1.1" 400 -
+127.0.0.1 - - [13/Dec/2026 03:01:21] "POST /api/run HTTP/1.1" 415 -
+127.0.0.1 - - [13/Dec/2026 03:01:21] "POST /api/run HTTP/1.1" 413 -
+127.0.0.1 - - [13/Dec/2026 03:01:21] "GET /%2e%2e/app.py HTTP/1.1" 404 -
+ok
+test_storage_unavailable (test_app.APITests.test_storage_unavailable) ... 127.0.0.1 - - [13/Dec/2026 03:01:21] "POST /api/run HTTP/1.1" 503 -
+ok
+test_ui_and_persisted_run (test_app.APITests.test_ui_and_persisted_run) ... 127.0.0.1 - - [13/Dec/2026 03:01:22] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [13/Dec/2026 03:01:22] "POST /api/run HTTP/1.1" 200 -
+ok
+test_invalid_input (test_app.EngineTests.test_invalid_input) ... ok
+test_sample_result (test_app.EngineTests.test_sample_result) ... ok
+test_review_cases (test_invoice.InvoiceTests.test_review_cases) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 2.033s
+
+OK
+{
+  "python": "3.12.16",
+  "machine": "x86_64",
+  "iterations": 1000,
+  "median_ns": 5348.0,
+  "p95_ns": 5548
+}

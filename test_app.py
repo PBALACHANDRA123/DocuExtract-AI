@@ -66,3 +66,10 @@ class APITests(unittest.TestCase):
         self.assert_status(413, lambda: self.post(b"x" * 65537))
         self.assert_status(404, lambda: urlopen(self.url + "/%2e%2e/app.py", timeout=5))
         self.assertFalse(os.path.exists(app.DATABASE))
+
+    def test_storage_unavailable(self):
+        app.DATABASE = self.directory.name
+        self.assert_status(503, lambda: self.post(json.dumps(SAMPLE).encode()))
+
+    def test_nesting_limit(self):
+        self.assert_status(400, lambda: self.post(b"[" * 2500 + b"]" * 2500))
