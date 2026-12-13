@@ -1,10 +1,13 @@
 """HTTP interface and persistent run history for the portfolio demo."""
-import json
+import json, hmac
 import os
 from pathlib import Path
 import sqlite3
 from contextlib import closing
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as BaseServer
+
+class ThreadingHTTPServer(BaseServer):
+    request_queue_size = 64
 
 from engine import evaluate
 
@@ -26,6 +29,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(data)
@@ -44,6 +48,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path != "/api/run":
             return self.reply(404, {"error": "Unknown route"})
+        key = os.environ.get("RUN_TOKEN")
+        if key and not hmac.compare_digest(self.headers.get("Authorization","").encode(),("Bearer "+key).encode()):
+            return self.reply(401, {"error":"A valid run token is required"})
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, {"error": "Use application/json"})
         try:
@@ -58,6 +65,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {"error": "Input nesting exceeds limit"})
         except (ValueError, KeyError, TypeError, OverflowError, TimeoutError) as error:
             return self.reply(400, {"error": str(error)})
+        if os.environ.get("STORE_RESULTS","1") != "1":
+            return self.reply(200, result)
         try:
             with closing(database()) as connection, connection:
                 cursor = connection.execute("INSERT INTO runs(result) VALUES (?)", (encoded,))

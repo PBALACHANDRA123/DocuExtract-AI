@@ -1,0 +1,31 @@
+{
+  "python": "3.12.16",
+  "arch": "x86_64",
+  "loopback": true,
+  "phases": [
+    {
+      "clients": 1,
+      "requests": 100,
+      "failures": 0,
+      "p95_success_ms": 1.45
+    },
+    {
+      "clients": 8,
+      "requests": 100,
+      "failures": 0,
+      "p95_success_ms": 37.38
+    },
+    {
+      "clients": 32,
+      "requests": 100,
+      "failures": 0,
+      "p95_success_ms": 1025.81
+    },
+    {
+      "clients": 1,
+      "requests": 100,
+      "failures": 0,
+      "p95_success_ms": 1.48
+    }
+  ]
+}

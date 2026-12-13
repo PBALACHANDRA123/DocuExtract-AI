@@ -73,3 +73,13 @@ class APITests(unittest.TestCase):
 
     def test_nesting_limit(self):
         self.assert_status(400, lambda: self.post(b"[" * 2500 + b"]" * 2500))
+
+    def test_token_and_transient_mode(self):
+        from unittest.mock import patch
+        with patch.dict(os.environ,{"RUN_TOKEN":"test-only","STORE_RESULTS":"0"}):
+            body=json.dumps(SAMPLE).encode()
+            self.assert_status(401,lambda: self.post(body))
+            req=Request(self.url+"/api/run",body,{"Content-Type":"application/json","Authorization":"Bearer test-only"})
+            with urlopen(req,timeout=5) as resp:
+                self.assertEqual(json.load(resp),EXPECTED)
+            self.assertFalse(os.path.exists(app.DATABASE))
