@@ -6,7 +6,7 @@
   "description": "Extract and reconcile invoice fields from text, with per-account history.",
   "scripts": {
     "check": "node --check hosting/worker.mjs && node --check hosting/engine.mjs && node --check hosting/store.mjs && node -e \"new Function(require('fs').readFileSync('hosting/ui.client','utf8'))\"",
-    "test": "node --test test/engine.test.mjs test/worker.test.mjs",
+    "test": "node --test test/engine.test.mjs test/worker.test.mjs test/store.test.mjs",
     "build": "node build.mjs",
     "demo": "python3 app.py"
   },

@@ -80,8 +80,11 @@ export async function listDocuments(db, ownerId, {query = "", cursor = null, lim
     args.push(like, like, like);
   }
   if (cursor) {
-    clauses.push("created_at < ?");
-    args.push(cursor);
+    // Keyset pagination with a tiebreaker: two invoices saved in the same
+    // millisecond must still page correctly.
+    const [cursorTime, cursorId] = String(cursor).split("|");
+    clauses.push("(created_at < ? OR (created_at = ? AND id < ?))");
+    args.push(cursorTime, cursorTime, cursorId || "");
   }
   const rows = await db.prepare(
     `SELECT id, invoice, date, currency, vendor, reference, total_cents, created_at, items
@@ -102,7 +105,7 @@ export async function listDocuments(db, ownerId, {query = "", cursor = null, lim
       item_count: Array.isArray(JSON.parse(row.items)) ? JSON.parse(row.items).length : 0,
       created_at: row.created_at
     })),
-    nextCursor: results.length > size ? page[page.length - 1].created_at : null
+    nextCursor: results.length > size ? `${page[page.length - 1].created_at}|${page[page.length - 1].id}` : null
   };
 }
 
