@@ -3,8 +3,23 @@ on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
-  verify:
-    runs-on: ubuntu-latest
+  worker:
+    name: Worker product
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - run: npm audit --omit=dev --audit-level=high
+  demo:
+    name: Python demo still runs
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -18,12 +33,3 @@ jobs:
           trap 'docker logs portfolio-app; docker rm -f portfolio-app' EXIT
           curl --fail --silent --show-error --max-time 3 --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:8000/health
           curl --fail -H 'Content-Type: application/json' --data-binary @public/sample.json http://127.0.0.1:8000/api/run
-      - name: Export tested image
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        run: docker save portfolio-app | gzip > portfolio-app.tar.gz
-      - uses: actions/upload-artifact@v6
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        with:
-          name: tested-container
-          path: portfolio-app.tar.gz
-          retention-days: 7
