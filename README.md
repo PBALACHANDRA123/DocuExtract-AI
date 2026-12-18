@@ -1,54 +1,80 @@
 # DocuExtract AI
 
-Extract and reconcile invoice fields from digital text.
+Turn invoice text into checked records: parse every line item, reconcile the totals to the cent, and keep a searchable history that belongs to one account.
 
-A deterministic parser reads invoice metadata and pipe-separated line items. It validates calendar dates and performs integer-cent reconciliation. The supported text layout is shown in the sample. PDF parsing, OCR, and model inference are outside this implementation.
+The original Python demo is still here and still tested. The product is the hosted Worker in `hosting/`.
 
-## Run locally
+## What it does
 
-Use Python 3.11 or later. The core demo uses only the Python standard library.
+- **Parses a strict invoice layout.** One `Label: value` per line, items as `name | quantity | unit price`, money always to two decimals. Vendor and reference are optional.
+- **Reconciles instead of guessing.** The total must equal the sum of the line items, dates must be real calendar dates, and a currency must be a three-letter code. Anything that does not add up is rejected with a message that says which line and by how much, so a typo never becomes a stored invoice.
+- **Keeps a private history per account.** Each record is stored against the signed-in ChatGPT account. Listing, reading, deleting, searching and CSV export are all scoped to that account; another account gets a 404, never a peek.
+- **Deduplicates.** The same invoice text is stored once per account, and a repeat paste tells you it was already there instead of creating a second row.
+- **Ships a real console.** Paste or load the example, see the parsed fields and line items, browse the history with totals per currency, search, open a record, delete it, export CSV.
+
+## What it does not do
+
+- **No OCR and no PDF reading.** It reads text you paste. A scanned invoice needs a text layer first.
+- **No model inference.** The parser is deterministic and the text never leaves the request; there is no LLM in this path.
+- **No multi-user sharing or roles.** One account owns its own rows; there are no teams, invitations or admin views.
+- **No payments, tax rules or accounting export** beyond the CSV.
+- **The layout is strict on purpose.** Free-form invoices from arbitrary vendors will be rejected until they are converted to the documented shape.
+
+## Run it locally
+
+The product is a Cloudflare Worker with a D1 database. Node 22+ is enough for the tests.
 
 ```sh
-python app.py
+npm ci
+npm run check
+npm test          # parser, API, isolation, pagination, CSV, rate limits
+npm run build     # dist/server/index.js
 ```
 
-Open http://127.0.0.1:8000 to edit the checked-in sample and run the analysis.
+`npx wrangler dev` with a D1 binding named `DB` runs it locally.
+
+The original Python demo:
 
 ```sh
+python app.py     # http://127.0.0.1:8000
 python -m unittest -v
-python benchmark.py
-docker build -t portfolio-app .
-docker run --rm -p 127.0.0.1:8000:8000 -v portfolio-data:/data portfolio-app
 ```
 
-## Architecture
+## API
 
-```mermaid
-flowchart LR
-  Browser[Browser] --> API[HTTP JSON API]
-  API --> Engine[Analysis engine]
-  API --> Store[SQLite run history]
-  Tests[Tests and benchmark] --> Engine
+Every `/api` route except `/api/session` requires the platform's signed-in identity (`oai-authenticated-user-id`, supplied by the host).
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/session` | `{signedIn}` for the console |
+| POST | `/api/extract` | `{text}` -> parsed document, saved; `201` new, `200` duplicate |
+| GET | `/api/documents?q=&limit=&cursor=` | Page of that account's invoices |
+| GET | `/api/documents/:id` | One invoice |
+| DELETE | `/api/documents/:id` | Delete one invoice |
+| GET | `/api/summary` | Totals per currency and per month |
+| GET | `/api/export.csv` | CSV of that account's invoices, one row per line item |
+| GET | `/health` | `{ok, db, version}`; `503` when D1 is unreachable |
+| GET | `/metrics` | Request counters |
+
+Limits: 24 KiB request body, 20,000 characters of invoice text, 200 line items, 120 requests per account per minute.
+
+## Data
+
+`documents` in D1, one row per invoice per account, with the line items as JSON. See `drizzle/0001_documents.sql`. The Worker creates the same schema on first use, so a fresh database works without a migration step; apply the SQL with `wrangler d1 migrations apply` when you want it managed.
+
+## Tests
+
+`npm test` runs 12 tests against the real parser and the real worker, using a D1 shim over SQLite so the SQL itself is exercised: parsing and reconciliation, malformed input, account isolation on every route, deduplication, pagination, summary totals, CSV escaping, and rate limiting.
+
+## Layout
+
+```
+hosting/engine.mjs   parser, money and CSV helpers
+hosting/store.mjs    D1 queries, always scoped by owner
+hosting/worker.mjs   routing, identity, limits, health, metrics
+hosting/ui.client    console
+test/                parser and worker tests
+app.py, engine.py    original Python demo
 ```
 
-`POST /api/run` accepts up to 64 KiB of JSON. The example input and expected output are in `public/sample.json` and `expected.json`. SQLite retains the last 100 successful results. The demo uses one shared on-disk store, so use synthetic data. It binds to loopback by default and needs a managed ingress with authentication and request limits for private data or an exposed deployment.
-
-Benchmarks use 100 warm-up calls and 1,000 timed calls against the sample. They exclude HTTP and SQLite overhead. The workflow builds and smoke-tests the image when GitHub Actions executes the workflow.
-
-## Browser demo
-
-[Run the sample engine](https://pbalachandra123.github.io/demos.html?project=DocuExtract-AI). The browser runs the Python engine via WebAssembly. Run locally or use the container for the HTTP API and persistent run history. Successful main-branch CI runs export the smoke-tested image as a GitHub Actions artifact for seven days.
-
-## Local document reader
-
-Install Tesseract with English data and `python -m pip install -r requirements-files.txt`. Run `python read_invoice.py sample.pdf` on a trusted single-page file. A page without a text layer goes through OCR. Check all OCR results and malformed documents manually. Output contains invoice text, so keep it private. The server still takes JSON text only.
-
-Run `OMP_THREAD_LIMIT=1 python eval_files.py` for the [generated document checks](evidence/documents.jsonl). The reference uses the same parser on pristine text. These checks measure preservation through rendering and extraction for one template. They do not establish general invoice accuracy.
-
-## Reviewed line-item exports
-
-Inspect raw OCR text against the source and correct it in a plain text editor before exporting. Run `python export_invoice.py reviewed.txt lines.csv` or use `lines.xlsx` with the optional dependencies. The exporter validates totals again, escapes leading spreadsheet formula markers and refuses to overwrite files. Currency values use integer cents. Browser JSON input supports editing and a CSV download for successful parses.
-
-## Local API controls and load checks
-
-When RUN_TOKEN is set, POST /api/run requires the matching bearer token. Use an API client in this mode. The sample UI sends no credentials. STORE_RESULTS=0 skips SQLite writes for future runs. It does not erase historical results. Neither setting creates user accounts. Keep this development server on loopback with synthetic inputs. Avoid sensitive information in saved runs. Run `python load_check.py` from the repository root to replay the bundled sample against a temporary local SQLite database. See evidence/load.json for measured latency and failures by concurrency level.
+MIT.

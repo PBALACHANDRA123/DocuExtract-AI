@@ -1,0 +1,206 @@
+const $ = id => document.getElementById(id);
+const state = {signedIn: false, cursor: null, query: ""};
+
+const money = (cents, currency = "") => {
+  const sign = cents < 0 ? "-" : "";
+  const abs = Math.abs(cents);
+  return `${sign}${currency ? currency + " " : ""}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, "0")}`;
+};
+
+const el = (tag, props = {}, children = []) => {
+  const node = document.createElement(tag);
+  Object.assign(node, props);
+  for (const child of children) node.append(child);
+  return node;
+};
+
+const SAMPLE = [
+  "Invoice: INV-201",
+  "Date: 2026-12-10",
+  "Currency: INR",
+  "Vendor: Cable Co",
+  "Item: Cable | 2 | 120.50",
+  "Total: 241.00"
+].join("\n");
+
+function say(text, kind = "") {
+  const status = $("status");
+  status.textContent = text;
+  status.className = `status ${kind}`;
+}
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {cache: "no-store", ...options});
+  const type = response.headers.get("content-type") || "";
+  const body = type.includes("application/json") ? await response.json() : await response.text();
+  if (!response.ok) throw new Error((body && body.error) || `Request failed (${response.status})`);
+  return body;
+}
+
+function renderResult(document, duplicate) {
+  $("result-card").hidden = false;
+  $("result-title").textContent = duplicate ? "Already in your history" : "Extracted and saved";
+  const facts = $("result");
+  facts.replaceChildren();
+  const rows = [
+    ["Invoice", document.invoice],
+    ["Date", document.date],
+    ["Currency", document.currency],
+    ["Vendor", document.vendor || "—"],
+    ["Total", money(document.total_cents, document.currency)]
+  ];
+  for (const [key, value] of rows) {
+    facts.append(el("div", {}, [el("dt", {textContent: key}), el("dd", {textContent: value})]));
+  }
+  const table = $("result-items");
+  table.replaceChildren();
+  table.append(el("thead", {}, [el("tr", {}, [
+    el("th", {textContent: "Item"}),
+    el("th", {textContent: "Qty", className: "num"}),
+    el("th", {textContent: "Unit", className: "num"}),
+    el("th", {textContent: "Line", className: "num"})
+  ])]));
+  const body = el("tbody");
+  for (const item of document.items) {
+    body.append(el("tr", {}, [
+      el("td", {textContent: item.name}),
+      el("td", {textContent: String(item.quantity), className: "num"}),
+      el("td", {textContent: money(item.unit_cents), className: "num"}),
+      el("td", {textContent: money(item.quantity * item.unit_cents), className: "num"})
+    ]));
+  }
+  table.append(body);
+  $("result-note").textContent = "Totals reconcile exactly with the line items.";
+}
+
+async function extract() {
+  const text = $("text").value;
+  if (!text.trim()) return say("Paste the invoice text first.", "error");
+  $("extract").disabled = true;
+  say("Extracting…");
+  try {
+    const result = await api("/api/extract", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({text})
+    });
+    renderResult(result.document, result.duplicate);
+    say(result.duplicate ? "That invoice was already saved, so nothing changed." : "Saved to your invoices.", "ok");
+    await Promise.all([loadDocuments(true), loadSummary()]);
+  } catch (error) {
+    say(error.message, "error");
+  } finally {
+    $("extract").disabled = false;
+  }
+}
+
+function row(document) {
+  const tr = el("tr", {}, [
+    el("td", {textContent: document.invoice}),
+    el("td", {textContent: document.date}),
+    el("td", {textContent: document.vendor || "—"}),
+    el("td", {textContent: money(document.total_cents, document.currency), className: "num"})
+  ]);
+  const actions = el("td", {className: "num"});
+  const remove = el("button", {className: "delete", textContent: "Delete", type: "button"});
+  remove.addEventListener("click", async event => {
+    event.stopPropagation();
+    if (!confirm(`Delete ${document.invoice}?`)) return;
+    try {
+      await api(`/api/documents/${document.id}`, {method: "DELETE"});
+      await Promise.all([loadDocuments(true), loadSummary()]);
+    } catch (error) {
+      say(error.message, "error");
+    }
+  });
+  actions.append(remove);
+  tr.append(actions);
+  tr.addEventListener("click", () => openDocument(document.id));
+  return tr;
+}
+
+async function openDocument(id) {
+  try {
+    const {document} = await api(`/api/documents/${id}`);
+    renderResult(document, false);
+    $("result-title").textContent = `Invoice ${document.invoice}`;
+    $("result-note").textContent = `Saved ${new Date(document.created_at).toLocaleString()}.`;
+    $("result-card").scrollIntoView({behavior: "smooth", block: "nearest"});
+  } catch (error) {
+    say(error.message, "error");
+  }
+}
+
+async function loadDocuments(reset = false) {
+  if (reset) {
+    state.cursor = null;
+    $("rows").replaceChildren();
+  }
+  const params = new URLSearchParams();
+  if (state.query) params.set("q", state.query);
+  if (state.cursor) params.set("cursor", state.cursor);
+  try {
+    const page = await api(`/api/documents?${params}`);
+    for (const document of page.documents) $("rows").append(row(document));
+    state.cursor = page.nextCursor;
+    $("more").hidden = !page.nextCursor;
+    const count = $("rows").children.length;
+    $("empty").hidden = count > 0;
+    if (reset && count === 0) $("empty").textContent = state.query ? "No invoice matches that search." : "No invoices yet. Paste one on the left and it will show up here.";
+  } catch (error) {
+    say(error.message, "error");
+  }
+}
+
+async function loadSummary() {
+  try {
+    const summary = await api("/api/summary");
+    const box = $("summary");
+    box.replaceChildren();
+    if (!summary.totals.length) {
+      box.append(el("span", {className: "chip", textContent: "No invoices yet"}));
+      return;
+    }
+    for (const total of summary.totals) {
+      box.append(el("span", {
+        className: "chip",
+        textContent: `${total.currency} ${money(total.total_cents)} across ${total.documents} invoice${total.documents === 1 ? "" : "s"}`
+      }));
+    }
+  } catch { /* the list is the important part */ }
+}
+
+async function boot() {
+  try {
+    const session = await api("/api/session");
+    state.signedIn = session.signedIn;
+  } catch {
+    state.signedIn = false;
+  }
+  $("who").textContent = state.signedIn ? "Signed in" : "Not signed in";
+  if (!state.signedIn) {
+    $("account").hidden = false;
+    $("extract").disabled = true;
+    say("Sign in with ChatGPT to save invoices to your own account.", "error");
+    $("text").value = SAMPLE;
+    return;
+  }
+  $("account").hidden = true;
+  $("text").value = SAMPLE;
+  say("Load the example or paste your own invoice.");
+  await Promise.all([loadDocuments(true), loadSummary()]);
+}
+
+$("extract").addEventListener("click", extract);
+$("sample").addEventListener("click", () => { $("text").value = SAMPLE; say("Example loaded."); });
+$("more").addEventListener("click", () => loadDocuments(false));
+let timer;
+$("search").addEventListener("input", event => {
+  clearTimeout(timer);
+  const value = event.target.value.trim();
+  timer = setTimeout(() => {
+    state.query = value;
+    loadDocuments(true);
+  }, 250);
+});
+boot();

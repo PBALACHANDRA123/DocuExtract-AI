@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DocuExtract — invoices, extracted and checked</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><span class="mark">DE</span> DocuExtract</div>
+  <div class="account">
+    <a id="account" href="/signin-with-chatgpt?return_to=/" hidden>Sign in with ChatGPT</a>
+    <span id="who" class="muted">Checking your session…</span>
+  </div>
+</header>
+
+<main>
+  <section class="intro">
+    <h1>Turn invoice text into checked records</h1>
+    <p class="lede">Paste an invoice, get every line item parsed, the totals reconciled to the cent, and a searchable history only you can see. No OCR, no uploads, no surprises.</p>
+  </section>
+
+  <section class="grid">
+    <article class="card">
+      <div class="card-head">
+        <h2>New invoice</h2>
+        <button id="sample" class="link" type="button">Load example</button>
+      </div>
+      <label for="text">Invoice text</label>
+      <textarea id="text" spellcheck="false" placeholder="Invoice: INV-201&#10;Date: 2026-12-10&#10;Currency: INR&#10;Vendor: Cable Co&#10;Item: Cable | 2 | 120.50&#10;Total: 241.00"></textarea>
+      <p class="hint">One field per line. Items are <code>name | quantity | unit price</code>. Money needs two decimals.</p>
+      <button id="extract" class="primary" type="button">Extract and save</button>
+      <p id="status" class="status" role="status"></p>
+    </article>
+
+    <article class="card" id="result-card" hidden>
+      <div class="card-head"><h2 id="result-title">Extracted invoice</h2></div>
+      <dl id="result" class="facts"></dl>
+      <table class="items" id="result-items"></table>
+      <p id="result-note" class="hint"></p>
+    </article>
+  </section>
+
+  <section class="card" id="history-card">
+    <div class="card-head">
+      <h2>Your invoices</h2>
+      <div class="tools">
+        <input id="search" type="search" placeholder="Search invoice, vendor or reference" aria-label="Search invoices">
+        <a id="export" class="ghost" href="/api/export.csv">Export CSV</a>
+      </div>
+    </div>
+    <div id="summary" class="summary"></div>
+    <table class="list">
+      <thead><tr><th>Invoice</th><th>Date</th><th>Vendor</th><th class="num">Total</th><th></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p id="empty" class="empty" hidden>No invoices yet. Paste one on the left and it will show up here.</p>
+    <button id="more" class="ghost" type="button" hidden>Load more</button>
+  </section>
+</main>
+
+<footer class="foot">
+  <span>Deterministic parser. Nothing is sent to a model.</span>
+  <a href="/health">Service health</a>
+</footer>
+</body>
+</html>
