@@ -91,11 +91,12 @@ export default {
     const route = label(path, request.method);
     let status = 200;
     try {
-      const response = await handle({request, env, url, path, rid});
+      const isHead = request.method === 'HEAD';
+      const response = await handle({request: isHead ? new Request(request, {method: 'GET'}) : request, env, url, path, rid});
       status = response.status;
       const headers = new Headers(response.headers);
       headers.set('X-Request-Id', rid);
-      return new Response(response.body, {status: response.status, headers});
+      return new Response(isHead ? null : response.body, {status: response.status, headers});
     } catch (error) {
       status = statusFor(error);
       log(status >= 500 ? 'error' : 'warn', 'request_failed', {requestId: rid, route, status, failure: error instanceof InvoiceError ? 'invalid_invoice' : status >= 500 ? 'internal' : 'invalid_request'});
