@@ -27,15 +27,20 @@ async function loadWorker() {
 const TEXT = "Invoice: INV-201\nDate: 2026-12-10\nCurrency: INR\nVendor: Cable Co\nItem: Cable | 2 | 120.50\nTotal: 241.00";
 const TEXT2 = "Invoice: INV-202\nDate: 2026-12-11\nCurrency: INR\nItem: Clip | 3 | 10.00\nTotal: 30.00";
 
-function as(owner) {
-  return {"oai-authenticated-user-id": owner, "Content-Type": "application/json"};
+const TEST_SECRET = "local-test-secret";
+const emailFor = owner => `${owner}@example.test`;
+const envFor = (env, owner) => ({...env, SESSION_SECRET: TEST_SECRET, ALLOWED_EMAIL: emailFor(owner)});
+
+async function as(owner, contentType = "application/json") {
+  const token = await signSession(TEST_SECRET, {email: emailFor(owner), exp: 4102444800});
+  return {Cookie: `app_session=${token}`, "Content-Type": contentType};
 }
 
-const extract = (worker, env, owner, text) => worker.fetch(new Request(`${ORIGIN}/api/extract`, {
-  method: "POST",
-  headers: as(owner),
-  body: JSON.stringify({text})
-}), env);
+async function extract(worker, env, owner, text) {
+  return worker.fetch(new Request(`${ORIGIN}/api/extract`, {
+    method: "POST", headers: await as(owner), body: JSON.stringify({text})
+  }), envFor(env, owner));
+}
 
 test("session, health and static assets", async () => {
   const {worker, cleanup} = await loadWorker();
@@ -44,20 +49,8 @@ test("session, health and static assets", async () => {
     const links = {loginUrl: "/auth/login", logoutUrl: "/auth/logout"};
     const anonymous = await worker.fetch(new Request(`${ORIGIN}/api/session`), env);
     assert.deepEqual(await anonymous.json(), {signedIn: false, authMode: "none", email: null, ...links});
-    const signed = await worker.fetch(new Request(`${ORIGIN}/api/session`, {headers: as("user-1")}), env);
-    assert.deepEqual(await signed.json(), {signedIn: true, authMode: "chatgpt", email: null, ...links});
-
-    // Cloudflare Access puts the verified email on every request; that is the owner there.
-    const viaAccess = await worker.fetch(new Request(`${ORIGIN}/api/session`, {
-      headers: {"cf-access-authenticated-user-email": "bala@example.com"}
-    }), env);
-    assert.deepEqual(await viaAccess.json(), {signedIn: true, authMode: "access", email: "bala@example.com", ...links});
-    const viaAccessExtract = await worker.fetch(new Request(`${ORIGIN}/api/extract`, {
-      method: "POST",
-      headers: {"cf-access-authenticated-user-email": "bala@example.com", "Content-Type": "application/json"},
-      body: JSON.stringify({text: TEXT})
-    }), env);
-    assert.equal(viaAccessExtract.status, 201);
+    const signed = await worker.fetch(new Request(`${ORIGIN}/api/session`, {headers: await as("user-1")}), envFor(env, "user-1"));
+    assert.deepEqual(await signed.json(), {signedIn: true, authMode: "google", email: emailFor("user-1"), ...links});
 
     const health = await worker.fetch(new Request(`${ORIGIN}/health`), env);
     assert.equal(health.status, 200);
@@ -92,6 +85,27 @@ test("every API route except session needs a signed-in identity", async () => {
   }
 });
 
+test("the fixed Worker ignores forwarded identity unless a valid Google cookie exists", async () => {
+  const {worker, cleanup} = await loadWorker();
+  const env = envFor({DB: fakeD1()}, "user-1");
+  try {
+    // Only synthetic data in the in-process test; never aimed at production.
+    for (const name of ["oai-authenticated-user-id", "cf-access-authenticated-user-email"]) {
+      const headers = {[name]: emailFor("user-1")};
+      const response = await worker.fetch(new Request(`${ORIGIN}/api/documents`, {headers}), env);
+      assert.equal(response.status, 401);
+      const session = await worker.fetch(new Request(`${ORIGIN}/api/session`, {headers}), env);
+      assert.equal((await session.json()).signedIn, false);
+      const signed = await worker.fetch(new Request(`${ORIGIN}/api/session`, {
+        headers: {...headers, ...await as("user-1")}
+      }), env);
+      assert.equal((await signed.json()).authMode, "google");
+    }
+  } finally {
+    cleanup();
+  }
+});
+
 test("extract stores a document, dedupes identical text and lists it", async () => {
   const {worker, cleanup} = await loadWorker();
   const env = {DB: fakeD1()};
@@ -106,14 +120,14 @@ test("extract stores a document, dedupes identical text and lists it", async () 
     assert.equal(again.status, 200);
     assert.equal((await again.json()).duplicate, true);
 
-    const list = await worker.fetch(new Request(`${ORIGIN}/api/documents`, {headers: as("user-1")}), env);
+    const list = await worker.fetch(new Request(`${ORIGIN}/api/documents`, {headers: await as("user-1")}), envFor(env, "user-1"));
     const page = await list.json();
     assert.equal(page.documents.length, 1);
     assert.equal(page.documents[0].item_count, 1);
 
-    const search = await worker.fetch(new Request(`${ORIGIN}/api/documents?q=Cable`, {headers: as("user-1")}), env);
+    const search = await worker.fetch(new Request(`${ORIGIN}/api/documents?q=Cable`, {headers: await as("user-1")}), envFor(env, "user-1"));
     assert.equal((await search.json()).documents.length, 1);
-    const miss = await worker.fetch(new Request(`${ORIGIN}/api/documents?q=nothing`, {headers: as("user-1")}), env);
+    const miss = await worker.fetch(new Request(`${ORIGIN}/api/documents?q=nothing`, {headers: await as("user-1")}), envFor(env, "user-1"));
     assert.equal((await miss.json()).documents.length, 0);
   } finally {
     cleanup();
@@ -127,19 +141,19 @@ test("one account can never read, list or delete another account's invoices", as
     const created = await (await extract(worker, env, "owner-a", TEXT)).json();
     const id = created.document.id;
 
-    const list = await worker.fetch(new Request(`${ORIGIN}/api/documents`, {headers: as("owner-b")}), env);
+    const list = await worker.fetch(new Request(`${ORIGIN}/api/documents`, {headers: await as("owner-b")}), envFor(env, "owner-b"));
     assert.equal((await list.json()).documents.length, 0);
 
-    const read = await worker.fetch(new Request(`${ORIGIN}/api/documents/${id}`, {headers: as("owner-b")}), env);
+    const read = await worker.fetch(new Request(`${ORIGIN}/api/documents/${id}`, {headers: await as("owner-b")}), envFor(env, "owner-b"));
     assert.equal(read.status, 404);
 
-    const remove = await worker.fetch(new Request(`${ORIGIN}/api/documents/${id}`, {method: "DELETE", headers: as("owner-b")}), env);
+    const remove = await worker.fetch(new Request(`${ORIGIN}/api/documents/${id}`, {method: "DELETE", headers: await as("owner-b")}), envFor(env, "owner-b"));
     assert.equal(remove.status, 404);
 
-    const stillThere = await worker.fetch(new Request(`${ORIGIN}/api/documents/${id}`, {headers: as("owner-a")}), env);
+    const stillThere = await worker.fetch(new Request(`${ORIGIN}/api/documents/${id}`, {headers: await as("owner-a")}), envFor(env, "owner-a"));
     assert.equal(stillThere.status, 200);
 
-    const csv = await worker.fetch(new Request(`${ORIGIN}/api/export.csv`, {headers: as("owner-b")}), env);
+    const csv = await worker.fetch(new Request(`${ORIGIN}/api/export.csv`, {headers: await as("owner-b")}), envFor(env, "owner-b"));
     const body = await csv.text();
     assert.equal(body.trim().split("\n").length, 1);
   } finally {
@@ -155,18 +169,18 @@ test("summary, pagination and CSV export reflect only that account", async () =>
     await extract(worker, env, "user-1", TEXT2);
     await extract(worker, env, "user-2", TEXT);
 
-    const summary = await (await worker.fetch(new Request(`${ORIGIN}/api/summary`, {headers: as("user-1")}), env)).json();
+    const summary = await (await worker.fetch(new Request(`${ORIGIN}/api/summary`, {headers: await as("user-1")}), envFor(env, "user-1"))).json();
     assert.deepEqual(summary.totals, [{currency: "INR", documents: 2, total_cents: 27100}]);
     assert.equal(summary.months[0].month, "2026-12");
 
-    const pageOne = await (await worker.fetch(new Request(`${ORIGIN}/api/documents?limit=1`, {headers: as("user-1")}), env)).json();
+    const pageOne = await (await worker.fetch(new Request(`${ORIGIN}/api/documents?limit=1`, {headers: await as("user-1")}), envFor(env, "user-1"))).json();
     assert.equal(pageOne.documents.length, 1);
     assert.ok(pageOne.nextCursor);
-    const pageTwo = await (await worker.fetch(new Request(`${ORIGIN}/api/documents?limit=1&cursor=${encodeURIComponent(pageOne.nextCursor)}`, {headers: as("user-1")}), env)).json();
+    const pageTwo = await (await worker.fetch(new Request(`${ORIGIN}/api/documents?limit=1&cursor=${encodeURIComponent(pageOne.nextCursor)}`, {headers: await as("user-1")}), envFor(env, "user-1"))).json();
     assert.equal(pageTwo.documents.length, 1);
     assert.notEqual(pageTwo.documents[0].id, pageOne.documents[0].id);
 
-    const csv = await (await worker.fetch(new Request(`${ORIGIN}/api/export.csv`, {headers: as("user-1")}), env)).text();
+    const csv = await (await worker.fetch(new Request(`${ORIGIN}/api/export.csv`, {headers: await as("user-1")}), envFor(env, "user-1"))).text();
     const lines = csv.trim().split("\n");
     assert.equal(lines[0].split(",")[0], "id");
     assert.equal(lines.length, 3);
@@ -185,18 +199,18 @@ test("rejects bad input with a clear message and the right status", async () => 
     assert.match((await mismatch.json()).error, /does not match/);
 
     const wrongType = await worker.fetch(new Request(`${ORIGIN}/api/extract`, {
-      method: "POST", headers: {"oai-authenticated-user-id": "user-1", "Content-Type": "text/plain"}, body: "{}"
-    }), env);
+      method: "POST", headers: await as("user-1", "text/plain"), body: "{}"
+    }), envFor(env, "user-1"));
     assert.equal(wrongType.status, 415);
 
     const tooBig = await worker.fetch(new Request(`${ORIGIN}/api/extract`, {
-      method: "POST", headers: as("user-1"), body: JSON.stringify({text: "x".repeat(30000)})
-    }), env);
+      method: "POST", headers: await as("user-1"), body: JSON.stringify({text: "x".repeat(30000)})
+    }), envFor(env, "user-1"));
     assert.equal(tooBig.status, 413);
 
     const badJson = await worker.fetch(new Request(`${ORIGIN}/api/extract`, {
-      method: "POST", headers: as("user-1"), body: "{"
-    }), env);
+      method: "POST", headers: await as("user-1"), body: "{"
+    }), envFor(env, "user-1"));
     assert.equal(badJson.status, 400);
   } finally {
     cleanup();
@@ -209,10 +223,10 @@ test("rate limits a single account but not others", async () => {
   try {
     let last = 0;
     for (let i = 0; i < 125; i += 1) {
-      last = (await worker.fetch(new Request(`${ORIGIN}/api/documents`, {headers: as("noisy")}), env)).status;
+      last = (await worker.fetch(new Request(`${ORIGIN}/api/documents`, {headers: await as("noisy")}), envFor(env, "noisy"))).status;
     }
     assert.equal(last, 429);
-    const other = await worker.fetch(new Request(`${ORIGIN}/api/documents`, {headers: as("quiet")}), env);
+    const other = await worker.fetch(new Request(`${ORIGIN}/api/documents`, {headers: await as("quiet")}), envFor(env, "quiet"));
     assert.equal(other.status, 200);
   } finally {
     cleanup();
