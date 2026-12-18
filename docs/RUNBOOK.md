@@ -30,9 +30,9 @@ DocuExtract is a Cloudflare Worker with a D1 database named `docuextract-ai` (`D
 
 ## Rotate secrets
 
-- `GOOGLE_CLIENT_SECRET`: create a replacement credential for the configured OAuth client in Google Cloud. Keep the existing callback URL unchanged. Use `npx wrangler secret put GOOGLE_CLIENT_SECRET` with the authorized Cloudflare account, verify a fresh Google login, then revoke the old credential. If overlap is not available, schedule a short sign-in maintenance window.
+- `GOOGLE_CLIENT_SECRET`: DocuExtract, FraudScape, LocalMind, Data Analyst and ChurnGuard share one Google OAuth client. Before rotating, inventory every Worker using that client, including any other consumers, and keep all existing callback URLs. Create a replacement credential in Google Cloud if overlap is available. In each affected Worker repository, run `npx wrangler secret put GOOGLE_CLIENT_SECRET` with the authorized Cloudflare account. Verify a fresh Google sign-in on every affected Worker before revoking the old client secret. If Google does not allow old and new credentials to overlap, arrange a shared maintenance window with the owner, update all affected Workers, then verify each one. Do not rotate the shared credential for just this app and revoke the old one.
 - `SESSION_SECRET`: use a fresh random value from an approved password manager and `npx wrangler secret put SESSION_SECRET`. This invalidates existing app sessions; tell the owner to sign in again. For a suspected compromise, rotate promptly and review previous deployments; older Worker versions may carry older secret bindings.
-- `CLOUDFLARE_API_TOKEN`: replace it in GitHub Actions secrets with a least-privilege token for the same Worker and D1 account. Validate the rollout workflow for the new token and then revoke the previous token. Never put token values, cookies, invoice text or secret values in source control, command arguments or tickets.
+- `CLOUDFLARE_API_TOKEN`: replace it in GitHub Actions secrets with a least-privilege token for the same Worker and D1 account. Check whether other deployments use the old token. Verify all affected deploys with the replacement before revoking the previous token. Never put token values, cookies, invoice text or secret values in source control, command arguments or tickets.
 
 ## Signals and alert thresholds
 
