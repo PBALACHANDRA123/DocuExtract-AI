@@ -5,6 +5,7 @@ import {mkdtempSync, rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fakeD1} from "./d1.mjs";
+import {signSession} from "../hosting/auth.mjs";
 
 const ORIGIN = "https://docuextract.example";
 
@@ -40,10 +41,23 @@ test("session, health and static assets", async () => {
   const {worker, cleanup} = await loadWorker();
   const env = {DB: fakeD1()};
   try {
+    const links = {loginUrl: "/auth/login", logoutUrl: "/auth/logout"};
     const anonymous = await worker.fetch(new Request(`${ORIGIN}/api/session`), env);
-    assert.deepEqual(await anonymous.json(), {signedIn: false});
+    assert.deepEqual(await anonymous.json(), {signedIn: false, authMode: "none", email: null, ...links});
     const signed = await worker.fetch(new Request(`${ORIGIN}/api/session`, {headers: as("user-1")}), env);
-    assert.deepEqual(await signed.json(), {signedIn: true});
+    assert.deepEqual(await signed.json(), {signedIn: true, authMode: "chatgpt", email: null, ...links});
+
+    // Cloudflare Access puts the verified email on every request; that is the owner there.
+    const viaAccess = await worker.fetch(new Request(`${ORIGIN}/api/session`, {
+      headers: {"cf-access-authenticated-user-email": "bala@example.com"}
+    }), env);
+    assert.deepEqual(await viaAccess.json(), {signedIn: true, authMode: "access", email: "bala@example.com", ...links});
+    const viaAccessExtract = await worker.fetch(new Request(`${ORIGIN}/api/extract`, {
+      method: "POST",
+      headers: {"cf-access-authenticated-user-email": "bala@example.com", "Content-Type": "application/json"},
+      body: JSON.stringify({text: TEXT})
+    }), env);
+    assert.equal(viaAccessExtract.status, 201);
 
     const health = await worker.fetch(new Request(`${ORIGIN}/health`), env);
     assert.equal(health.status, 200);
@@ -200,6 +214,70 @@ test("rate limits a single account but not others", async () => {
     assert.equal(last, 429);
     const other = await worker.fetch(new Request(`${ORIGIN}/api/documents`, {headers: as("quiet")}), env);
     assert.equal(other.status, 200);
+  } finally {
+    cleanup();
+  }
+});
+
+test("a signed Google session cookie is the owner, and only for the owner address", async () => {
+  const {worker, cleanup} = await loadWorker();
+  const env = {DB: fakeD1(), SESSION_SECRET: "test-secret"};
+  const future = Math.floor(Date.now() / 1000) + 3600;
+  try {
+    const mine = await signSession("test-secret", {email: "pbalachandra002@gmail.com", exp: future});
+    const session = await worker.fetch(new Request(`${ORIGIN}/api/session`, {
+      headers: {cookie: `app_session=${mine}`}
+    }), env);
+    assert.deepEqual(await session.json(), {
+      signedIn: true, authMode: "google", email: "pbalachandra002@gmail.com",
+      loginUrl: "/auth/login", logoutUrl: "/auth/logout"
+    });
+    const created = await worker.fetch(new Request(`${ORIGIN}/api/extract`, {
+      method: "POST",
+      headers: {cookie: `app_session=${mine}`, "Content-Type": "application/json"},
+      body: JSON.stringify({text: TEXT})
+    }), env);
+    assert.equal(created.status, 201);
+
+    const other = await signSession("test-secret", {email: "someone@example.com", exp: future});
+    const refused = await worker.fetch(new Request(`${ORIGIN}/api/documents`, {
+      headers: {cookie: `app_session=${other}`}
+    }), env);
+    assert.equal(refused.status, 401);
+
+    const tampered = mine.slice(0, -3) + "abc";
+    const bad = await worker.fetch(new Request(`${ORIGIN}/api/session`, {
+      headers: {cookie: `app_session=${tampered}`}
+    }), env);
+    assert.equal((await bad.json()).signedIn, false);
+
+    const expired = await signSession("test-secret", {email: "pbalachandra002@gmail.com", exp: future - 7200});
+    const stale = await worker.fetch(new Request(`${ORIGIN}/api/session`, {
+      headers: {cookie: `app_session=${expired}`}
+    }), env);
+    assert.equal((await stale.json()).signedIn, false);
+  } finally {
+    cleanup();
+  }
+});
+
+test("the sign-in routes exist and refuse a callback without a matching state", async () => {
+  const {worker, cleanup} = await loadWorker();
+  const env = {DB: fakeD1(), SESSION_SECRET: "s", GOOGLE_CLIENT_ID: "client-1", GOOGLE_CLIENT_SECRET: "shh"};
+  try {
+    const login = await worker.fetch(new Request(`${ORIGIN}/auth/login`), env);
+    assert.equal(login.status, 302);
+    const location = new URL(login.headers.get("location"));
+    assert.equal(location.hostname, "accounts.google.com");
+    assert.equal(location.searchParams.get("redirect_uri"), `${ORIGIN}/auth/callback`);
+    assert.match(login.headers.get("set-cookie") || "", /app_state=/);
+
+    const callback = await worker.fetch(new Request(`${ORIGIN}/auth/callback?code=x&state=y`), env);
+    assert.equal(callback.status, 400);
+
+    const logout = await worker.fetch(new Request(`${ORIGIN}/auth/logout`), env);
+    assert.equal(logout.status, 302);
+    assert.match(logout.headers.get("set-cookie") || "", /app_session=; Path=\/; Max-Age=0/);
   } finally {
     cleanup();
   }

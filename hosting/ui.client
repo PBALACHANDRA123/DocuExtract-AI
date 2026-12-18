@@ -171,21 +171,33 @@ async function loadSummary() {
 }
 
 async function boot() {
+  let session = {};
   try {
-    const session = await api("/api/session");
+    session = await api("/api/session");
     state.signedIn = session.signedIn;
   } catch {
     state.signedIn = false;
   }
-  $("who").textContent = state.signedIn ? "Signed in" : "Not signed in";
+  const onCloudflare = location.hostname.endsWith(".workers.dev");
+  $("who").textContent = state.signedIn ? (session.email || "Signed in") : "Not signed in";
   if (!state.signedIn) {
-    $("account").hidden = false;
+    if (onCloudflare) {
+      $("account").hidden = false;
+      $("account").textContent = "Sign in with Google";
+      $("account").href = session.loginUrl || "/auth/login";
+      say("Sign in with Google to save invoices to your own account.", "error");
+    } else {
+      $("account").hidden = false;
+      $("account").textContent = "Sign in with ChatGPT";
+      $("account").href = "/signin-with-chatgpt?return_to=/";
+      say("Sign in with ChatGPT to save invoices to your own account.", "error");
+    }
     $("extract").disabled = true;
-    say("Sign in with ChatGPT to save invoices to your own account.", "error");
     $("text").value = SAMPLE;
     return;
   }
   $("account").hidden = true;
+  $("signout").hidden = false;
   $("text").value = SAMPLE;
   say("Load the example or paste your own invoice.");
   await Promise.all([loadDocuments(true), loadSummary()]);

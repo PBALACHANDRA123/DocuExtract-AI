@@ -3,6 +3,7 @@ import css from './style.css';
 import client from './ui.client';
 import {parseInvoice, InvoiceError, toCsv, formatCents} from './engine.mjs';
 import {insertDocument, listDocuments, getDocument, deleteDocument, summarise, allDocuments, ensureSchema} from './store.mjs';
+import {handleAuth, sessionOwner} from './auth.mjs';
 
 const VERSION = '1.0.0';
 const MAX_BODY = 24576;
@@ -106,6 +107,9 @@ function label(path, method) {
   if (path === '/health') return 'GET /health';
   if (path === '/metrics') return 'GET /metrics';
   if (assets.has(path)) return 'GET asset';
+  if (path === '/auth/login') return 'GET /auth/login';
+  if (path === '/auth/callback') return 'GET /auth/callback';
+  if (path === '/auth/logout') return 'GET /auth/logout';
   if (path === '/api/session') return 'GET /api/session';
   if (path === '/api/extract') return 'POST /api/extract';
   if (path === '/api/documents') return 'GET /api/documents';
@@ -116,6 +120,9 @@ function label(path, method) {
 }
 
 async function handle({request, env, url, path, rid}) {
+  const authResponse = await handleAuth({request, env, url, path});
+  if (authResponse) return authResponse;
+
   if (request.method === 'GET' && assets.has(path)) {
     const [body, type] = assets.get(path);
     return new Response(body, {headers: {...SECURITY, 'Content-Type': `${type}; charset=utf-8`}});
@@ -143,8 +150,20 @@ async function handle({request, env, url, path, rid}) {
 
   if (!path.startsWith('/api/')) return json({error: 'Unknown route.', requestId: rid}, 404);
 
-  const owner = request.headers.get('oai-authenticated-user-id');
-  if (path === '/api/session' && request.method === 'GET') return json({signedIn: Boolean(owner)});
+  const chatgptOwner = request.headers.get('oai-authenticated-user-id');
+  const accessEmail = request.headers.get('cf-access-authenticated-user-email');
+  const googleOwner = await sessionOwner(request, env);
+  const owner = chatgptOwner || accessEmail || googleOwner || null;
+  const authMode = chatgptOwner ? 'chatgpt' : accessEmail ? 'access' : googleOwner ? 'google' : 'none';
+  if (path === '/api/session' && request.method === 'GET') {
+    return json({
+      signedIn: Boolean(owner),
+      authMode,
+      email: accessEmail || googleOwner || null,
+      loginUrl: '/auth/login',
+      logoutUrl: '/auth/logout'
+    });
+  }
   if (!owner) {
     count('unauthenticated');
     return json({error: 'Sign in to use DocuExtract.', requestId: rid}, 401);
