@@ -1,5 +1,11 @@
 # DocuExtract AI
 
+[Live app](https://docuextract-ai.pbalachandra002.workers.dev/) · [Code](https://github.com/PBALACHANDRA123/DocuExtract-AI)
+
+Sign-in is limited to one Google account, so the screenshot is the running console rather than a public demo.
+
+![An invoice parsed and saved: header fields, both line items, and the totals reconciled to the cent](docs/screenshots/console.png)
+
 Turn invoice text into checked records: parse every line item, reconcile the totals to the cent, and keep a searchable history that belongs to one account.
 
 The original Python demo is still here and still tested. The product is the hosted Worker in `hosting/`.
